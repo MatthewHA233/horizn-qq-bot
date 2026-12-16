@@ -5,6 +5,14 @@
 import WebSocket from 'ws'
 import { textToSegments } from './qqFace.js'
 
+// NeroNet 会把个别群员的群名片原样回成没解码的底层字节（103957093：'\n\x0b\x12\t年年年\n\x03\n\x01y\x10\x00'），
+// 带 \u0000 交给 Supabase 时 jsonb 不收，整批同步失败（2026-12-16）。昵称和群名片里不该有控制字符，取回时剥掉。
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g
+
+export function cleanMemberName(value) {
+  return String(value ?? '').replace(CONTROL_CHARS, '')
+}
+
 export class NapCatClient {
   constructor(options = {}) {
     this.wsUrl = options.wsUrl || 'ws://localhost:3001'
@@ -220,8 +228,8 @@ export class NapCatClient {
     const data = await this.callApi('get_group_member_list', { group_id: groupId, no_cache: noCache })
     return data.map(m => ({
       qq_id: m.user_id,
-      nickname: m.nickname || '',
-      card: m.card || '',
+      nickname: cleanMemberName(m.nickname),
+      card: cleanMemberName(m.card),
       role: m.role || 'member',
       join_time: m.join_time || 0,
       last_sent_time: m.last_sent_time || 0,

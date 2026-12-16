@@ -378,9 +378,9 @@ test('结束会话不发「正在…」状态提示，其他工具照常提示',
 test('小黄脸 CQ 码拆成 face 消息段，其余保持纯文本', () => {
   assert.deepEqual(textToSegments('\n[CQ:face,id=314] 查询：A\n    2026.3.1 [CQ:face,id=49] 入队'), [
     { type: 'text', data: { text: '\n' } },
-    { type: 'face', data: { id: '314' } },
+    { type: 'face', data: { id: '314', large: false } },
     { type: 'text', data: { text: ' 查询：A\n    2026.3.1 ' } },
-    { type: 'face', data: { id: '49' } },
+    { type: 'face', data: { id: '49', large: false } },
     { type: 'text', data: { text: ' 入队' } }
   ])
   assert.deepEqual(textToSegments('无小黄脸 [xiangsiPROMISE'), [

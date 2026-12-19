@@ -13,8 +13,22 @@ export function cleanMemberName(value) {
   return String(value ?? '').replace(CONTROL_CHARS, '')
 }
 
+// 2026-12-19 号主定：所有机器人每发一句话之前都先等一下，均值 0.3 秒（0.1～0.5 秒均匀随机），
+// 回复是先等再发，连着发的几句之间也按这个间隔一句一句排开。只管发消息类动作，查询类不等。
+// 艾米莉亚（mw-monitor 仓库 bot/src/napcat.js）同一套，改一边要同步另一边。
+export const SEND_GAP_MIN_MS = 100
+export const SEND_GAP_MAX_MS = 500
+const PACED_ACTION = /^(send_|upload_)/
+
+export function sendGap(random = Math.random) {
+  return SEND_GAP_MIN_MS + random() * (SEND_GAP_MAX_MS - SEND_GAP_MIN_MS)
+}
+
 export class NapCatClient {
   constructor(options = {}) {
+    this.random = options.random || Math.random
+    this.sleep = options.sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
+    this.nextSendAt = 0
     this.wsUrl = options.wsUrl || 'ws://localhost:3001'
     this.token = options.token || ''
     this.reconnectInterval = options.reconnectInterval || 5000
@@ -109,10 +123,24 @@ export class NapCatClient {
     this.messageHandlers.push(handler)
   }
 
+  /** 给这一句排个发送时刻：上一句的发送时刻（或现在，取晚的）再加一段随机间隔，到点再发。
+   *  按发出的时刻排、不等上一句发完：一句发得慢不会把后面的都堵住。 */
+  async paceSend() {
+    const now = Date.now()
+    const at = Math.max(now, this.nextSendAt) + sendGap(this.random)
+    this.nextSendAt = at
+    if (at > now) await this.sleep(at - now)
+  }
+
   /**
-   * 调用 OneBot API
+   * 调用 OneBot API（发消息类先排队等一个随机间隔）
    */
   callApi(action, params = {}) {
+    if (PACED_ACTION.test(action)) return this.paceSend().then(() => this._call(action, params))
+    return this._call(action, params)
+  }
+
+  _call(action, params) {
     return new Promise((resolve, reject) => {
       if (!this.isConnected) {
         reject(new Error('WebSocket 未连接'))
@@ -127,21 +155,22 @@ export class NapCatClient {
         echo
       }
 
+      // 10秒超时；收到回包就清掉定时器
+      const timer = setTimeout(() => {
+        if (this.echoCallbacks.has(echo)) {
+          this.echoCallbacks.delete(echo)
+          reject(new Error('API 调用超时'))
+        }
+      }, 10000)
+
       this.echoCallbacks.set(echo, (response) => {
+        clearTimeout(timer)
         if (response.status === 'ok') {
           resolve(response.data)
         } else {
           reject(new Error(response.message || 'API 调用失败'))
         }
       })
-
-      // 10秒超时
-      setTimeout(() => {
-        if (this.echoCallbacks.has(echo)) {
-          this.echoCallbacks.delete(echo)
-          reject(new Error('API 调用超时'))
-        }
-      }, 10000)
 
       this.ws.send(JSON.stringify(request))
     })
